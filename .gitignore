@@ -1,0 +1,9 @@
+# Real inputs and reports describe security gaps. Keep them out of Git.
+AI_SECURITY_REPORT*.md
+ai_stack*.yaml
+ai_stack*.yml
+
+.env
+elastic-start-local/
+.venv/
+__pycache__/

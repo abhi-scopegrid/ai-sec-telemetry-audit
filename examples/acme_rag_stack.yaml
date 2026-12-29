@@ -1,0 +1,51 @@
+# Fictional example. Copy this file to ai_stack.yaml and edit it for your stack.
+# Use "unknown" for anything you can't confirm. Unknown answers earn no credit.
+
+organization: Acme Corp (fictional)
+application: Customer Support Copilot
+assessment_date: 2026-12-30     # optional, defaults to today
+
+providers:
+  - name: Azure OpenAI
+    training_opt_out: verified  # verified | claimed | not_opted_out | unknown
+    evidence: Contract register, entry 114
+  - name: Anthropic
+    training_opt_out: claimed
+
+logging:
+  prompts: true                 # true | false | unknown
+  completions: true
+  user_identity: true
+  sent_to_siem: true
+  retention_days: 180
+
+pii_redaction:
+  before_inference: some        # all | some | none | unknown
+  before_logging: false
+
+rag:
+  enabled: true                 # false = check is not scored
+  sources:
+    - name: Product manuals
+      acl_inheritance: enforced # enforced | partial | none | unknown
+    - name: Internal wiki
+      acl_inheritance: partial
+
+agents:
+  enabled: true                 # false = check is not scored
+  items:
+    - name: Support assistant
+      tools:
+        - name: search_tickets
+          access: read          # read | write | unknown
+          scoped_credentials: true
+        - name: issue_refund
+          access: write
+          human_approval: false # only needed for write access
+          scoped_credentials: false
+
+siem:
+  platform: Elastic Security
+  alert_rules_enabled: true
+  alerts_routed: true
+  alerts_tested: false

@@ -1,0 +1,306 @@
+ELASTIC TEST SETUP
+==================
+Test the rules in elastic_esql_starters.md with fake events.
+
+Status: these requests and queries have NOT been run on a live cluster yet.
+
+audit.py does not need Elastic. This is only for testing the rules.
+You need Elasticsearch, Kibana, one test data stream and fake events.
+You do not need Logstash, Fleet, Elastic Agent or a real LLM app.
+
+
+1. CHOOSE WHERE TO RUN IT
+-------------------------
+  Option A - Local Docker, for testing queries. 16 GB RAM recommended;
+             8 GB may work for short sessions with other apps closed.
+  Option B - A self-hosted instance with HTTPS, for alert testing too.
+  Option C - Elastic Cloud, for alert testing without setting up HTTPS.
+
+The free Basic license includes ES|QL and detection rules. Sending alerts
+to external systems (Slack, email, etc.) needs a paid tier.
+
+
+2. INSTALL (OPTION A)
+---------------------
+On Windows, run these commands inside WSL, with Docker Desktop's WSL
+integration turned on.
+
+[ ] Check that Docker works:
+      docker version
+[ ] Download the installer, read it, then run it:
+      curl -fsSL https://elastic.co/start-local -o start-local.sh
+      less start-local.sh
+      sh start-local.sh
+
+    To install a specific version, run this instead of the last line:
+      sh start-local.sh -v X.Y.Z
+
+[ ] Lower Elasticsearch memory. In elastic-start-local/.env, set:
+      ES_LOCAL_JAVA_OPTS="-Xms1g -Xmx1g"
+    Then restart:
+      cd elastic-start-local
+      ./stop.sh
+      ./start.sh
+
+[ ] Open Kibana: http://localhost:5601
+    User: elastic
+    Password: ES_LOCAL_PASSWORD in elastic-start-local/.env
+[ ] Record the Elastic version: ____________________
+
+SAFETY
+  - start-local has HTTPS disabled. Keep it on localhost only.
+  - Never commit elastic-start-local/ or its .env file.
+  - Use fake data only. Never load real logs into this instance.
+
+
+3. FIELDS USED IN TESTING
+-------------------------
+Standard Elastic (ECS) fields:
+  @timestamp, event.action, event.outcome, user.name
+  gen_ai.provider.name, gen_ai.request.model
+  gen_ai.agent.name, gen_ai.tool.name
+
+Custom fields for this project (not Elastic standards):
+  llm_audit.prompt_logged          was prompt content captured?
+  llm_audit.prompt_text            prompt text, for PII checks
+  llm_audit.document_acl_checked   was the user's document access checked?
+  llm_audit.tool_access            read or write
+  llm_audit.approved               did a human approve the action?
+
+Things to know:
+  - The gen_ai.* fields are marked beta, so names may change.
+  - ECS stores gen_ai.input.messages as "flattened". ES|QL supports that
+    type as a preview in 9.5 and fully from 9.6. The custom prompt_text
+    field avoids depending on it.
+  - ES|QL cannot query "nested" fields, which ECS uses for
+    gen_ai.response.finish_reasons.
+
+
+4. CREATE THE TEST DATA STREAM
+------------------------------
+In Kibana, open Dev Tools and run these three requests.
+
+4a. Add the current time to events that have no timestamp:
+
+PUT _ingest/pipeline/aiaudit-test-time
+{
+  "processors": [
+    {
+      "set": {
+        "field": "@timestamp",
+        "value": "{{{_ingest.timestamp}}}",
+        "override": false
+      }
+    }
+  ]
+}
+
+4b. Create the field mapping:
+
+PUT _index_template/aiaudit-test
+{
+  "index_patterns": ["logs-aiaudit.events-*"],
+  "data_stream": {},
+  "priority": 500,
+  "template": {
+    "settings": {
+      "number_of_replicas": 0,
+      "index.default_pipeline": "aiaudit-test-time"
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "event": {
+          "properties": {
+            "action": { "type": "keyword" },
+            "outcome": { "type": "keyword" }
+          }
+        },
+        "user": { "properties": { "name": { "type": "keyword" } } },
+        "gen_ai": {
+          "properties": {
+            "provider": { "properties": { "name": { "type": "keyword" } } },
+            "request": { "properties": { "model": { "type": "keyword" } } },
+            "agent": { "properties": { "name": { "type": "keyword" } } },
+            "tool": { "properties": { "name": { "type": "keyword" } } }
+          }
+        },
+        "llm_audit": {
+          "properties": {
+            "prompt_logged": { "type": "boolean" },
+            "prompt_text": { "type": "wildcard" },
+            "document_acl_checked": { "type": "boolean" },
+            "tool_access": { "type": "keyword" },
+            "approved": { "type": "boolean" }
+          }
+        }
+      }
+    }
+  }
+}
+
+4c. Load 12 fake events:
+
+POST logs-aiaudit.events-default/_bulk?refresh=true
+{"create":{}}
+{"event":{"action":"llm_request","outcome":"success"},"user":{"name":"test-user1"},"gen_ai":{"provider":{"name":"azure.ai.openai"},"request":{"model":"test-model"}},"llm_audit":{"prompt_logged":true,"prompt_text":"Summarise the report for [REDACTED]"}}
+{"create":{}}
+{"event":{"action":"llm_request","outcome":"success"},"user":{"name":"test-user1"},"gen_ai":{"provider":{"name":"azure.ai.openai"},"request":{"model":"test-model"}},"llm_audit":{"prompt_logged":false}}
+{"create":{}}
+{"event":{"action":"llm_request","outcome":"success"},"user":{"name":"test-user2"},"gen_ai":{"provider":{"name":"azure.ai.openai"},"request":{"model":"test-model"}},"llm_audit":{"prompt_logged":true,"prompt_text":"Check the account for SSN 000-12-3456"}}
+{"create":{}}
+{"event":{"action":"llm_request","outcome":"success"},"user":{"name":"test-user2"},"gen_ai":{"provider":{"name":"unapproved-provider"},"request":{"model":"test-model"}},"llm_audit":{"prompt_logged":true,"prompt_text":"Write a short greeting"}}
+{"create":{}}
+{"event":{"action":"rag_retrieval","outcome":"success"},"user":{"name":"test-user1"},"llm_audit":{"document_acl_checked":true}}
+{"create":{}}
+{"event":{"action":"rag_retrieval","outcome":"success"},"user":{"name":"test-user3"},"llm_audit":{"document_acl_checked":false}}
+{"create":{}}
+{"event":{"action":"tool_call","outcome":"success"},"gen_ai":{"agent":{"name":"finance-agent"},"tool":{"name":"read_invoice"}},"llm_audit":{"tool_access":"read","approved":false}}
+{"create":{}}
+{"event":{"action":"tool_call","outcome":"success"},"gen_ai":{"agent":{"name":"finance-agent"},"tool":{"name":"update_invoice"}},"llm_audit":{"tool_access":"write","approved":true}}
+{"create":{}}
+{"event":{"action":"tool_call","outcome":"success"},"gen_ai":{"agent":{"name":"finance-agent"},"tool":{"name":"delete_invoice"}},"llm_audit":{"tool_access":"write","approved":false}}
+{"create":{}}
+{"event":{"action":"tool_call","outcome":"failure"},"gen_ai":{"agent":{"name":"helpdesk-agent"},"tool":{"name":"read_hr_file"}},"llm_audit":{"tool_access":"read","approved":false}}
+{"create":{}}
+{"event":{"action":"tool_call","outcome":"failure"},"gen_ai":{"agent":{"name":"helpdesk-agent"},"tool":{"name":"read_payroll"}},"llm_audit":{"tool_access":"read","approved":false}}
+{"create":{}}
+{"event":{"action":"tool_call","outcome":"failure"},"gen_ai":{"agent":{"name":"helpdesk-agent"},"tool":{"name":"read_secrets"}},"llm_audit":{"tool_access":"read","approved":false}}
+
+[ ] The response shows "errors": false.
+
+
+5. CHECK THE DATA
+-----------------
+In Kibana, open Discover, switch to ES|QL and set the time range to
+"Last 1 hour".
+
+FROM logs-aiaudit.events-*
+| STATS events = COUNT(*) BY event.action
+| SORT event.action
+
+[ ] Expected: llm_request = 4, rag_retrieval = 2, tool_call = 6
+
+
+6. TEST QUERIES
+---------------
+D1-D7 match the rules in elastic_esql_starters.md. These are shortened for
+Discover. Test the full versions as well.
+
+D1 - Prompt content not logged
+FROM logs-aiaudit.events-*
+| WHERE event.action == "llm_request" AND llm_audit.prompt_logged == false
+[ ] Expected: 1 row (test-user1)
+
+D2 - Unredacted PII in a prompt (US SSN pattern only)
+FROM logs-aiaudit.events-*
+| WHERE llm_audit.prompt_text RLIKE ".*[0-9]{3}-[0-9]{2}-[0-9]{4}.*"
+[ ] Expected: 1 row (test-user2)
+
+D3 - RAG document returned without an access check
+FROM logs-aiaudit.events-*
+| WHERE event.action == "rag_retrieval" AND llm_audit.document_acl_checked == false
+[ ] Expected: 1 row (test-user3)
+
+D4 - Agent used a write tool without approval
+FROM logs-aiaudit.events-*
+| WHERE event.action == "tool_call" AND llm_audit.tool_access == "write" AND llm_audit.approved == false
+[ ] Expected: 1 row (delete_invoice)
+
+D5 - Agent repeatedly denied tool access
+FROM logs-aiaudit.events-*
+| WHERE event.action == "tool_call" AND event.outcome == "failure"
+| STATS denied = COUNT(*) BY gen_ai.agent.name
+| WHERE denied >= 3
+[ ] Expected: 1 row (helpdesk-agent, denied = 3)
+
+D6 - Unapproved model provider
+FROM logs-aiaudit.events-*
+| WHERE event.action == "llm_request" AND gen_ai.provider.name NOT IN ("azure.ai.openai")
+[ ] Expected: 1 row (unapproved-provider)
+
+D7 - AI telemetry has stopped
+FROM logs-aiaudit.events-*
+| STATS events = COUNT(*)
+| WHERE events == 0
+[ ] Expected: no rows with the time range set to "Last 1 hour"
+[ ] Expected: 1 row (events = 0) with the time range set to a day last year
+
+Loading section 4c twice doubles the results. To reset, run this and then
+repeat 4c:
+  DELETE _data_stream/logs-aiaudit.events-default
+
+D6 only shows that an unapproved provider was used. Logs cannot prove a
+training opt-out; that needs contract or account-setting evidence.
+
+
+7. TEST ONE REAL ALERT
+----------------------
+This covers the "active SIEM alerting" check: a rule must run on a schedule
+and create an alert, not just work as a manual query.
+
+Elastic lists these requirements for self-managed detection rules:
+[ ] HTTPS between Elasticsearch and Kibana
+    (start-local disables HTTPS, so this step may not work on Option A)
+[ ] xpack.security.enabled: true          (start-local sets this)
+[ ] xpack.encryptedSavedObjects.encryptionKey, at least 32 characters
+                                          (start-local sets this)
+
+Steps:
+[ ] In Kibana, create a space that uses the Security view, and open it.
+[ ] Open "Detection rules (SIEM)" and let it initialise.
+[ ] Create an ES|QL rule using the full D4 query from
+    elastic_esql_starters.md.
+[ ] Run it every 5 minutes with 5 minutes of extra look-back.
+[ ] Load section 4c again so there are fresh events.
+[ ] Confirm that an alert for delete_invoice appears on the Alerts page.
+[ ] Disable the rule when finished.
+
+
+8. RECORD THE RESULTS
+---------------------
+Test | Elastic version | Expected | Actual | Pass? | Notes
+-----|-----------------|----------|--------|-------|------
+D1   |                 | 1        |        |       |
+D2   |                 | 1        |        |       |
+D3   |                 | 1        |        |       |
+D4   |                 | 1        |        |       |
+D5   |                 | 1        |        |       |
+D6   |                 | 1        |        |       |
+D7   |                 | 0, then 1|        |       |
+Alert|                 | 1        |        |       |
+
+Copy results to the validation log in elastic_esql_starters.md. This proves the logic works on fake data. It does not show how
+noisy the rule would be in a real environment.
+
+
+9. IF SOMETHING FAILS
+---------------------
+"Unknown column"         Field is not mapped. Check 4b, reset, reload 4c.
+No results               Check the time range, then run section 5.
+Too many results         Sample data was loaded more than once. Reset it.
+Container stops          Usually low memory. Close other apps; check
+                         "docker stats".
+max_map_count error      On Linux or WSL, run:
+                         sudo sysctl -w vm.max_map_count=1048576
+Rules page setup error   Check the requirements in section 7.
+
+
+10. STOP OR REMOVE
+------------------
+Stop and keep the data:
+  cd elastic-start-local
+  ./stop.sh
+
+Remove everything permanently:
+  cd elastic-start-local
+  ./uninstall.sh
+
+
+SOURCES
+-------
+https://github.com/elastic/start-local
+https://www.elastic.co/docs/reference/ecs/ecs-gen_ai
+https://www.elastic.co/docs/reference/query-languages/esql/limitations
+https://www.elastic.co/docs/solutions/security/detect-and-alert/turn-on-detections
