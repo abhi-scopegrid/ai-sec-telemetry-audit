@@ -1,6 +1,6 @@
 # Starter ES|QL detections
 
-> **Status: not yet validated on a live cluster.** Test and tune these before relying on them.
+> **Status: validated as manual ES|QL queries on Elastic 9.6.0 with fake data (see Validation log).** Test and tune these before relying on them. Scheduled detection-rule alerting has not been tested yet.
 
 Each rule supports a check in the audit report. To try them with fake data, use the [test setup](elastic_test_setup.txt).
 
@@ -124,10 +124,10 @@ Update this after testing. Passing on fake data shows the logic works, not how n
 
 | Rule | Elastic version | Date | Result | Notes |
 | --- | --- | --- | --- | --- |
-| D1 | | | Not tested | |
-| D2 | | | Not tested | |
-| D3 | | | Not tested | |
-| D4 | | | Not tested | |
-| D5 | | | Not tested | |
-| D6 | | | Not tested | |
-| D7 | | | Not tested | |
+| D1 | 9.6.0 | 2026-12-30 | Pass | 1 row: `test-user1`; shortened and full query matched |
+| D2 | 9.6.0 | 2026-12-30 | Pass | 1 row: `test-user2`; shortened and full query matched |
+| D3 | 9.6.0 | 2026-12-30 | Pass | 1 row: `test-user3`; shortened and full query matched |
+| D4 | 9.6.0 | 2026-12-30 | Pass | 1 row: `finance-agent` / `delete_invoice`; shortened and full query matched |
+| D5 | 9.6.0 | 2026-12-30 | Pass | 1 row: `helpdesk-agent`, denied = 3, tools = 3; shortened and full query matched |
+| D6 | 9.6.0 | 2026-12-30 | Pass | 1 row: `unapproved-provider`; shortened and full query matched |
+| D7 | 9.6.0 | 2026-12-30 | Pass | 0 rows for last hour; 1 row (`events = 0`) for a day last year |

@@ -2,7 +2,10 @@ ELASTIC TEST SETUP
 ==================
 Test the rules in elastic_esql_starters.md with fake events.
 
-Status: these requests and queries have NOT been run on a live cluster yet.
+Status: sections 4-6 were run on a local Elastic 9.6.0 cluster (trial
+license) using the fake events in section 4c, and D1-D7 matched the
+expected results. See the validation log in elastic_esql_starters.md.
+Section 7 (scheduled alert rule) has NOT been tested yet.
 
 audit.py does not need Elastic. This is only for testing the rules.
 You need Elasticsearch, Kibana, one test data stream and fake events.
