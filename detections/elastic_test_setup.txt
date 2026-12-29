@@ -22,8 +22,8 @@ to external systems (Slack, email, etc.) needs a paid tier.
 
 2. INSTALL (OPTION A)
 ---------------------
-On Windows, run these commands inside WSL, with Docker Desktop's WSL
-integration turned on.
+On Windows, run these commands in WSL (with Docker Desktop's WSL
+integration turned on) or in Git Bash with Docker Desktop running.
 
 [ ] Check that Docker works:
       docker version

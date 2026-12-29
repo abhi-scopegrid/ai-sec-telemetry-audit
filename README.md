@@ -8,13 +8,25 @@ Describe your AI stack in one YAML file. The tool scores six security controls a
 
 ## Quickstart
 
-Requires Python 3.10 or later. From the project folder:
+Works on Windows, macOS and Linux with Python 3.10 or later.
+
+From the project folder, create a virtual environment:
 
 ```
 python -m venv .venv
 ```
 
-Activate it with `.venv\Scripts\activate` on Windows or `source .venv/bin/activate` on macOS/Linux, then:
+Activate it using the command for your system:
+
+| System | Activation command |
+| --- | --- |
+| Windows (PowerShell) | `.venv\Scripts\Activate.ps1` |
+| Windows (Command Prompt) | `.venv\Scripts\activate.bat` |
+| macOS / Linux | `source .venv/bin/activate` |
+
+If PowerShell blocks activation, run `Set-ExecutionPolicy -Scope Process Bypass` first, or use `.venv\Scripts\python` instead of `python` in the commands below.
+
+Then install the dependency and run the example:
 
 ```
 pip install -r requirements.txt
@@ -22,6 +34,8 @@ python audit.py examples/acme_rag_stack.yaml
 ```
 
 This writes `AI_SECURITY_REPORT.md`. To assess your own stack, copy the example to `ai_stack.yaml` and edit it. The comments list the allowed values.
+
+The tests run on Windows, macOS and Linux in GitHub Actions.
 
 ## What it checks
 
