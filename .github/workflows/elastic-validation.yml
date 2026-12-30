@@ -37,5 +37,5 @@ jobs:
           done
           echo "Elasticsearch did not become ready" >&2
           exit 1
-      - name: Validate D1-D7 against Elasticsearch 9.6.0
+      - name: Validate production D1-D7 rules against Elasticsearch 9.6.0
         run: python scripts/validate_elastic_rules.py --url http://localhost:9200 --timeout 60

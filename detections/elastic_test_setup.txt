@@ -1,17 +1,22 @@
 ELASTIC TEST SETUP
 ==================
-Test the rules in elastic_esql_starters.md with fake events.
+Test the production rules in elastic_esql_rules.ndjson and
+elastic_esql_rules.md with fake events.
 
 Status: sections 4-6 were run on a local Elastic 9.6.0 cluster (trial
 license) using the fake events in section 4c, and D1-D7 matched the
-expected results. See the validation log in elastic_esql_starters.md.
-Section 7 (scheduled alert rule) has NOT been tested yet.
+expected results. The production NDJSON pack was also imported into
+Kibana 9.6.0 through the detection rules API (7/7 rules, metadata
+verified) and deleted afterward. See the validation log in
+elastic_esql_rules.md. Section 7 (scheduled alert rule) has NOT been
+tested yet because the local lab has HTTPS disabled.
 
-Automated check: python scripts/validate_elastic_rules.py runs the field
-check and D1-D7 against a live Elasticsearch cluster using the same 12
-fake events, sets up an isolated temporary data stream and cleans up.
-On Elastic 9.6.0 it passed 9/9 checks on 2026-12-30. It also runs in
-GitHub Actions against Elasticsearch 9.6.0.
+Automated check: python scripts/validate_elastic_rules.py validates the
+production rule pack metadata, runs the field check and D1-D7 against a
+live Elasticsearch cluster using the same 12 fake events, sets up an
+isolated temporary data stream and cleans up. On Elastic 9.6.0 it passed
+9/9 checks on 2026-12-30. It also runs in GitHub Actions against
+Elasticsearch 9.6.0.
 
 audit.py does not need Elastic. This is only for testing the rules.
 You need Elasticsearch, Kibana, one test data stream and fake events.
@@ -108,7 +113,7 @@ PUT _ingest/pipeline/aiaudit-test-time
 
 PUT _index_template/aiaudit-test
 {
-  "index_patterns": ["logs-aiaudit.events-*"],
+  "index_patterns": ["logs-ai-audit-*"],
   "data_stream": {},
   "priority": 500,
   "template": {
@@ -151,7 +156,7 @@ PUT _index_template/aiaudit-test
 
 4c. Load 12 fake events:
 
-POST logs-aiaudit.events-default/_bulk?refresh=true
+POST logs-ai-audit-default/_bulk?refresh=true
 {"create":{}}
 {"event":{"action":"llm_request","outcome":"success"},"user":{"name":"test-user1"},"gen_ai":{"provider":{"name":"azure.ai.openai"},"request":{"model":"test-model"}},"llm_audit":{"prompt_logged":true,"prompt_text":"Summarise the report for [REDACTED]"}}
 {"create":{}}
@@ -185,7 +190,7 @@ POST logs-aiaudit.events-default/_bulk?refresh=true
 In Kibana, open Discover, switch to ES|QL and set the time range to
 "Last 1 hour".
 
-FROM logs-aiaudit.events-*
+FROM logs-ai-audit-*
 | STATS events = COUNT(*) BY event.action
 | SORT event.action
 
@@ -194,43 +199,45 @@ FROM logs-aiaudit.events-*
 
 6. TEST QUERIES
 ---------------
-D1-D7 match the rules in elastic_esql_starters.md. These are shortened for
-Discover. Test the full versions as well.
+D1-D7 match the rules in elastic_esql_rules.md and
+elastic_esql_rules.ndjson. These are shortened for Discover. Test the full
+versions from the pack as well. This disposable lab template is named
+aiaudit-test; production should use the versioned contracts assets instead.
 
 D1 - Prompt content not logged
-FROM logs-aiaudit.events-*
+FROM logs-ai-audit-*
 | WHERE event.action == "llm_request" AND llm_audit.prompt_logged == false
 [ ] Expected: 1 row (test-user1)
 
 D2 - Unredacted PII in a prompt (US SSN pattern only)
-FROM logs-aiaudit.events-*
+FROM logs-ai-audit-*
 | WHERE llm_audit.prompt_text RLIKE ".*[0-9]{3}-[0-9]{2}-[0-9]{4}.*"
 [ ] Expected: 1 row (test-user2)
 
 D3 - RAG document returned without an access check
-FROM logs-aiaudit.events-*
+FROM logs-ai-audit-*
 | WHERE event.action == "rag_retrieval" AND llm_audit.document_acl_checked == false
 [ ] Expected: 1 row (test-user3)
 
 D4 - Agent used a write tool without approval
-FROM logs-aiaudit.events-*
+FROM logs-ai-audit-*
 | WHERE event.action == "tool_call" AND llm_audit.tool_access == "write" AND llm_audit.approved == false
 [ ] Expected: 1 row (delete_invoice)
 
 D5 - Agent repeatedly denied tool access
-FROM logs-aiaudit.events-*
+FROM logs-ai-audit-*
 | WHERE event.action == "tool_call" AND event.outcome == "failure"
 | STATS denied = COUNT(*) BY gen_ai.agent.name
 | WHERE denied >= 3
 [ ] Expected: 1 row (helpdesk-agent, denied = 3)
 
 D6 - Unapproved model provider
-FROM logs-aiaudit.events-*
+FROM logs-ai-audit-*
 | WHERE event.action == "llm_request" AND gen_ai.provider.name NOT IN ("azure.ai.openai")
 [ ] Expected: 1 row (unapproved-provider)
 
 D7 - AI telemetry has stopped
-FROM logs-aiaudit.events-*
+FROM logs-ai-audit-*
 | STATS events = COUNT(*)
 | WHERE events == 0
 [ ] Expected: no rows with the time range set to "Last 1 hour"
@@ -238,7 +245,7 @@ FROM logs-aiaudit.events-*
 
 Loading section 4c twice doubles the results. To reset, run this and then
 repeat 4c:
-  DELETE _data_stream/logs-aiaudit.events-default
+  DELETE _data_stream/logs-ai-audit-default
 
 D6 only shows that an unapproved provider was used. Logs cannot prove a
 training opt-out; that needs contract or account-setting evidence.
@@ -259,12 +266,16 @@ Elastic lists these requirements for self-managed detection rules:
 Steps:
 [ ] In Kibana, create a space that uses the Security view, and open it.
 [ ] Open "Detection rules (SIEM)" and let it initialise.
-[ ] Create an ES|QL rule using the full D4 query from
-    elastic_esql_starters.md.
-[ ] Run it every 5 minutes with 5 minutes of extra look-back.
+[ ] Import detections/elastic_esql_rules.ndjson using "Import rules" or
+    the API command in elastic_esql_rules.md. Confirm all 7 rules appear
+    disabled, with schedules, severities, risk scores and notes intact.
+[ ] If you cannot import, create an ES|QL rule using the full D4 query
+    from elastic_esql_rules.md.
+[ ] Enable only D4 and run it every 5 minutes over now-6m.
 [ ] Load section 4c again so there are fresh events.
 [ ] Confirm that an alert for delete_invoice appears on the Alerts page.
-[ ] Disable the rule when finished.
+[ ] Disable the rule when finished. Delete imported test rules if this
+    is a throwaway lab space.
 
 
 8. RECORD THE RESULTS
@@ -280,7 +291,7 @@ D6   |                 | 1        |        |       |
 D7   |                 | 0, then 1|        |       |
 Alert|                 | 1        |        |       |
 
-Copy results to the validation log in elastic_esql_starters.md. This proves the logic works on fake data. It does not show how
+Copy results to the validation log in elastic_esql_rules.md. This proves the logic works on fake data. It does not show how
 noisy the rule would be in a real environment.
 
 

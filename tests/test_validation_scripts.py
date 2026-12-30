@@ -23,29 +23,134 @@ events = load_script("validate_events")
 
 
 class ElasticRuleValidationTests(unittest.TestCase):
-    def test_rules_are_loaded_from_starter_docs(self):
-        field_query, rules = elastic_rules.load_rules(elastic_rules.STARTERS)
-        self.assertIn("| KEEP @timestamp", field_query)
+    def test_production_rule_pack_has_complete_metadata(self):
+        rules = elastic_rules.load_rules(elastic_rules.RULES_FILE)
         self.assertEqual(list(rules), [f"D{i}" for i in range(1, 8)])
-        for rule, query in rules.items():
-            self.assertIn("logs-aiaudit.events-*", query, rule)
+        self.assertIn("| KEEP @timestamp", elastic_rules.FIELD_CHECK_QUERY)
+        self.assertEqual(len({rule["rule_id"] for rule in rules.values()}), 7)
+        expected = {
+            "D1": ("medium", 47, "5m", "now-6m"),
+            "D2": ("high", 73, "5m", "now-6m"),
+            "D3": ("high", 73, "5m", "now-6m"),
+            "D4": ("high", 73, "5m", "now-6m"),
+            "D5": ("medium", 47, "5m", "now-11m"),
+            "D6": ("medium", 47, "5m", "now-6m"),
+            "D7": ("medium", 47, "15m", "now-30m"),
+        }
+        expected_ids = {
+            "D1": "225da064-58fa-5daf-a32c-35d080a3ae87",
+            "D2": "6da27dd5-21fa-5a23-8f1c-2e7a38a85bb5",
+            "D3": "6837a260-a089-5724-8f93-b4c5aab17ae2",
+            "D4": "3aab2610-aa17-5fd0-a8fa-cc0dc65983cc",
+            "D5": "447c276f-a5ff-56b6-9063-cbd13c0c63b6",
+            "D6": "04f6a29d-06b0-5de5-83de-2c1f60748d41",
+            "D7": "e6e802f1-836f-5bc1-8015-92209292afc4",
+        }
+        for check, rule in rules.items():
+            with self.subTest(rule=check):
+                self.assertEqual(rule["rule_id"], expected_ids[check])
+                self.assertEqual(rule["type"], "esql")
+                self.assertEqual(rule["language"], "esql")
+                self.assertEqual(rule["enabled"], False)
+                self.assertNotIn("index", rule)
+                self.assertIn(check, rule["tags"])
+                self.assertEqual(
+                    (rule["severity"], rule["risk_score"], rule["interval"], rule["from"]),
+                    expected[check],
+                )
+                self.assertEqual(rule["to"], "now")
+                self.assertGreater(rule["max_signals"], 0)
+                self.assertTrue(rule["description"])
+                self.assertTrue(rule["setup"])
+                self.assertTrue(rule["note"])
+                self.assertTrue(rule["false_positives"])
+                self.assertTrue(rule["references"])
+                self.assertTrue(rule["required_fields"])
+                for item in rule["required_fields"]:
+                    self.assertEqual(set(item), {"name", "type", "ecs"})
+                self.assertIn("logs-ai-audit-*", rule["query"])
+                self.assertNotIn("logs-aiaudit.events-*", rule["query"])
+                self.assertIn("| LIMIT ", rule["query"])
+                if "| STATS " not in rule["query"]:
+                    self.assertIn("METADATA _id, _index, _version", rule["query"])
+                    keep_line = next(line for line in rule["query"].splitlines() if line.startswith("| KEEP "))
+                    for metadata in ("_id", "_index", "_version"):
+                        self.assertIn(metadata, keep_line)
+
+        self.assertEqual(rules["D1"]["threat"], [])
+        self.assertEqual(rules["D7"]["threat"], [])
+        self.assertEqual(rules["D2"]["threat"][0]["technique"][0]["id"], "AML.T0057")
+        self.assertEqual(rules["D4"]["threat"][0]["technique"][0]["id"], "AML.T0053")
+        self.assertEqual(rules["D4"]["threat"][1]["tactic"]["id"], "AML.TA0012")
+        self.assertEqual(rules["D5"]["alert_suppression"]["group_by"], ["gen_ai.agent.name"])
+        self.assertIn("IS NOT NULL", rules["D6"]["query"])
+        self.assertIn("| WHERE denied >= 3", rules["D5"]["query"])
+        self.assertIn("| WHERE events == 0", rules["D7"]["query"])
+
+    def test_rule_pack_validation_rejects_unsafe_changes(self):
+        base = elastic_rules.load_rules(elastic_rules.RULES_FILE)
+
+        def assert_invalid(mutator, message):
+            rules = json.loads(json.dumps(base))
+            mutator(rules)
+            with self.assertRaisesRegex(elastic_rules.ValidationError, message):
+                elastic_rules.validate_rule_pack(rules)
+
+        assert_invalid(lambda rules: rules["D2"].update(rule_id=rules["D1"]["rule_id"]), "duplicate rule_id")
+        assert_invalid(lambda rules: rules["D1"].update(enabled=True), "enabled must be false")
+        assert_invalid(lambda rules: rules["D1"].update(type="query"), "type must be esql")
+        assert_invalid(lambda rules: rules["D1"]["tags"].remove("D1"), "tags must include D1")
+        assert_invalid(lambda rules: rules["D1"].update(index=["logs-*"]), "separate index field")
+        assert_invalid(
+            lambda rules: rules["D1"].update(query=rules["D1"]["query"].replace("logs-ai-audit-*", "logs-aiaudit.events-*")),
+            "lab pattern",
+        )
+        assert_invalid(
+            lambda rules: rules["D1"].update(query=rules["D1"]["query"].replace(" METADATA _id, _index, _version", "")),
+            "METADATA",
+        )
+        assert_invalid(
+            lambda rules: rules["D1"].update(query=rules["D1"]["query"].replace("_id, _index, _version, @timestamp", "@timestamp")),
+            "KEEP must return _id",
+        )
+        assert_invalid(
+            lambda rules: rules["D1"].update(query=rules["D1"]["query"].replace("\n| LIMIT 100", "")),
+            "LIMIT",
+        )
+        assert_invalid(lambda rules: rules["D1"].update(**{"from": "now-5m"}), "additional look-back")
+        assert_invalid(lambda rules: rules["D5"].update(alert_suppression={"group_by": []}), "group_by")
+        assert_invalid(lambda rules: rules["D1"].update(rule_id="not-a-uuid"), "rule_id must be a UUID")
+        assert_invalid(lambda rules: rules["D1"].update(severity="urgent"), "invalid severity")
+        assert_invalid(lambda rules: rules["D1"].update(risk_score=101), "risk_score")
+        assert_invalid(lambda rules: rules["D1"].update(false_positives=[]), "false_positives")
+
+    def test_rule_guide_embeds_current_queries(self):
+        rules = elastic_rules.load_rules(elastic_rules.RULES_FILE)
+        guide = (ROOT / "detections" / "elastic_esql_rules.md").read_text(encoding="utf-8")
+        for check, rule in rules.items():
+            with self.subTest(rule=check):
+                self.assertIn(rule["query"], guide)
+        for rule_id in (rule["rule_id"] for rule in rules.values()):
+            self.assertIn(rule_id, guide)
 
     def test_queries_are_adapted_to_the_temporary_index(self):
-        _, rules = elastic_rules.load_rules(elastic_rules.STARTERS)
-        pattern = "logs-aiaudit.val-1234-*"
-        for query in rules.values():
-            adapted = elastic_rules.adapt_query(query, pattern)
-            self.assertNotIn("logs-aiaudit.events-*", adapted)
-            self.assertIn(pattern, adapted)
+        rules = elastic_rules.load_rules(elastic_rules.RULES_FILE)
+        pattern = "logs-ai-audit.val-1234-*"
+        for check, rule in rules.items():
+            with self.subTest(rule=check):
+                adapted = elastic_rules.adapt_query(rule["query"], pattern)
+                self.assertNotIn("logs-ai-audit-*", adapted)
+                self.assertIn(pattern, adapted)
 
     def test_empty_window_query_keeps_full_d7_logic(self):
-        _, rules = elastic_rules.load_rules(elastic_rules.STARTERS)
-        query = elastic_rules.build_empty_window_query(rules["D7"])
+        rules = elastic_rules.load_rules(elastic_rules.RULES_FILE)
+        query = elastic_rules.build_empty_window_query(rules["D7"]["query"])
         lines = query.splitlines()
         self.assertTrue(lines[0].startswith("FROM "))
         self.assertIn(elastic_rules.EMPTY_WINDOW_FILTER, lines[0])
         self.assertIn("| STATS events = COUNT(*)", query)
         self.assertIn("| WHERE events == 0", query)
+        self.assertIn("| LIMIT 1", query)
 
     def test_fixture_has_expected_event_counts(self):
         fixture = elastic_rules.load_fixture(elastic_rules.FIXTURE)

@@ -14,7 +14,7 @@ Running the CLI on Windows and previewing the generated report:
 
 ![CLI output and report preview](docs/screenshots/cli-demo.png)
 
-Testing the starter rules against fake events in Kibana Discover (Last 7 days):
+Testing the detection rules against fake events in Kibana Discover (Last 7 days):
 
 | Event counts by action | D4: agent write action without approval |
 | --- | --- |
@@ -91,11 +91,13 @@ python audit.py ai_stack.yaml -o report.md --fail-under 70
 
 ## Detection rules
 
-[Starter ES|QL rules](detections/elastic_esql_starters.md) cover the main findings. They are validated as full ES|QL queries on Elastic 9.6.0 using fake data. Validation is automated by `scripts/validate_elastic_rules.py`, which creates an isolated temporary data stream, loads the fake events, checks every rule's result and removes the temporary resources. The same check runs in GitHub Actions against Elasticsearch 9.6.0. Scheduled detection-rule alerting has not been tested yet. The [test setup](detections/elastic_test_setup.txt) has fake events and expected results for trying them manually.
+The [production ES|QL detection rule pack](detections/elastic_esql_rules.ndjson) contains seven Kibana-importable Elastic Security rules covering the main findings. Each rule includes a stable `rule_id`, schedule, severity and risk score, required fields, setup guidance, false positives, investigation notes, references and MITRE ATLAS mappings. All rules are disabled on import so you can validate and tune them first. The [rule guide](detections/elastic_esql_rules.md) explains installation, per-rule behavior, tuning and response.
+
+The rules are validated as full ES|QL queries on Elastic 9.6.0 using fake data, and the NDJSON pack was imported into Kibana 9.6.0 through the detection rules API (7/7 accepted). Validation is automated by `scripts/validate_elastic_rules.py`, which checks the rule metadata, creates an isolated temporary data stream, loads the fake events, checks every rule's result and removes the temporary resources. The same query validation runs in GitHub Actions against Elasticsearch 9.6.0. Scheduled alert delivery still needs an HTTPS-enabled staging cluster and has not been tested in the local lab. The [test setup](detections/elastic_test_setup.txt) has fake events and expected results for trying the rules manually.
 
 The [AI audit event contract v1](docs/event-contract.md) defines the JSON events, field requirements and versioning policy, with a JSON Schema in `contracts/ai-audit-events-v1.schema.json` and example payloads in `contracts/examples/`. Validate event files with `python scripts/validate_events.py path/to/events.jsonl`.
 
-To use the rules on your own telemetry, follow the [Using your own production data](docs/using-production-data.md) guide. It covers field mappings, emitting events from your app, adapting and testing each rule, scheduling alerts, and keeping evidence for the report.
+To use the rules on your own telemetry, follow the [Using your own production data](docs/using-production-data.md) guide. It covers field mappings, emitting events from your app, importing and adapting the rules, testing each rule, scheduling alerts, and keeping evidence for the report.
 
 ## Limits
 
@@ -116,7 +118,7 @@ To validate the detection rules against a running Elasticsearch cluster (for exa
 python scripts/validate_elastic_rules.py --env-file /path/to/elastic-start-local/.env
 ```
 
-Use `--help` for URL, credential, timeout and output options. The script never prints secrets and deletes its temporary data stream, template and pipeline unless `--keep` is passed.
+Use `--help` for URL, credential, timeout and output options. The script checks the production rule pack metadata and deduplication safeguards, never prints secrets, and deletes its temporary data stream, template and pipeline unless `--keep` is passed.
 
 If you change the report, regenerate the sample:
 

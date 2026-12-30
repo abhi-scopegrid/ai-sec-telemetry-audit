@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/abhi-scopegrid/ai-sec-telemetry-audit/main/contracts/ai-audit-events-v1.schema.json",
   "title": "AI audit event contract v1",
-  "description": "Structured AI audit events consumed by the D1-D7 ES|QL starter rules. Version 1 covers llm_request, rag_retrieval and tool_call events.",
+  "description": "Structured AI audit events consumed by the D1-D7 production ES|QL detection rules. Version 1 covers llm_request, rag_retrieval and tool_call events.",
   "type": "object",
   "required": ["@timestamp", "event"],
   "properties": {

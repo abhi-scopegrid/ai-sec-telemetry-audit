@@ -1,6 +1,6 @@
 # AI audit event contract v1
 
-This contract defines the JSON events expected by the D1-D7 ES|QL starter rules and the Elastic field mapping used to test them. Version 1 was published on 2026-12-30.
+This contract defines the JSON events expected by the production D1-D7 ES|QL detection rules and the Elastic field mapping used to test them. Version 1 was published on 2026-12-30.
 
 | Artifact | Purpose |
 | --- | --- |
@@ -8,10 +8,11 @@ This contract defines the JSON events expected by the D1-D7 ES|QL starter rules 
 | [contracts/examples](../contracts/examples) | Valid example events for each action |
 | [elastic-index-template-v1.json](../contracts/elastic-index-template-v1.json) | Elasticsearch data stream template and field mappings |
 | [elastic-ingest-pipeline-v1.json](../contracts/elastic-ingest-pipeline-v1.json) | Ingest pipeline that sets `@timestamp` when an event omits it |
+| [elastic_esql_rules.ndjson](../detections/elastic_esql_rules.ndjson) | Kibana-importable production D1-D7 detection rules; see the [rule guide](../detections/elastic_esql_rules.md) |
 
 ## Event types
 
-The contract defines three `event.action` values. Detection rule D7 counts any event in the configured index or data stream; the schema validates the three actions the starter rules are written for.
+The contract defines three `event.action` values. Detection rule D7 counts any event in the configured index or data stream; the schema validates the three actions the detection rules are written for.
 
 ### `llm_request`
 

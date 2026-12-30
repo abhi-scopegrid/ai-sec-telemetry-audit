@@ -5,7 +5,7 @@ This guide covers running the project against your own stack and telemetry inste
 There are two parts, and they are independent:
 
 1. **Assess your stack.** Fill in `ai_stack.yaml` and run `audit.py`. This is self-reported and offline.
-2. **Monitor real AI telemetry.** Send events from your AI app or gateway to Elastic and run the ES|QL rules in [elastic_esql_starters.md](../detections/elastic_esql_starters.md).
+2. **Monitor real AI telemetry.** Send events from your AI app or gateway to Elastic and import the production ES|QL detection rules in [elastic_esql_rules.ndjson](../detections/elastic_esql_rules.ndjson), documented in [elastic_esql_rules.md](../detections/elastic_esql_rules.md).
 
 The local `start-local` lab is for testing queries only. It has HTTPS disabled and should not receive real logs.
 
@@ -32,9 +32,9 @@ Use `unknown` for anything you cannot confirm. Unknown answers earn no credit an
 
 ### Step 1: Choose an index or data stream and map the fields
 
-The rules query `logs-aiaudit.events-*`. Use your own name, for example `logs-ai-audit-*`, and replace the index pattern in every query.
+The production rule pack queries `logs-ai-audit-*`, which matches the production template below. If you choose a different pattern, replace `logs-ai-audit-*` in every rule's `FROM` clause after import.
 
-Do not reuse the lab template `aiaudit-test` as-is. The production event contract and Elastic assets are versioned in [docs/event-contract.md](event-contract.md):
+The production event contract and Elastic assets are versioned in [docs/event-contract.md](event-contract.md). The manual lab in [elastic_test_setup.txt](../detections/elastic_test_setup.txt) uses a disposable template named `aiaudit-test`; do not reuse that lab template in production. Use these versioned assets instead:
 
 - [contracts/ai-audit-events-v1.schema.json](../contracts/ai-audit-events-v1.schema.json) - JSON Schema for events
 - [contracts/elastic-ingest-pipeline-v1.json](../contracts/elastic-ingest-pipeline-v1.json) - ingest pipeline `ai-audit-time`
@@ -134,14 +134,31 @@ Check:
 - [ ] The field check returns rows instead of an "Unknown column" error, and the fields you need are populated rather than null.
 - [ ] A raw event (expand a row or search the document) has the expected types: booleans for `prompt_logged`, `document_acl_checked` and `approved`, strings for actions, agents, tools and providers.
 
-### Step 4: Adapt the rules to your environment
+### Step 4: Import and adapt the production rule pack
 
-Copy the full D1-D7 queries from [elastic_esql_starters.md](../detections/elastic_esql_starters.md) and change:
+Import [detections/elastic_esql_rules.ndjson](../detections/elastic_esql_rules.ndjson) into Kibana Security. The pack contains all seven D1-D7 ES|QL rules with stable `rule_id`s, schedules, severities, risk scores, required fields, setup notes, false positives, investigation notes, references and MITRE ATLAS mappings. Every rule is **disabled on import**. See [elastic_esql_rules.md](../detections/elastic_esql_rules.md) for the full rule guide, import commands and per-rule tuning.
 
-- `logs-aiaudit.events-*` to your index pattern (`logs-ai-audit-*`).
-- In D6, `"azure.ai.openai"` to your approved provider list. Match the exact strings your application logs.
+In Kibana Security, open **Detection rules (SIEM) → Import rules** and upload the NDJSON file. From the API:
 
-Keep the `METADATA _id, _index, _version` clause and the `KEEP` columns that return those fields on single-event rules. Elastic uses these metadata fields to deduplicate alerts across rule runs. D5 and D7 aggregate events and do not need them.
+```bash
+curl -X POST "$KIBANA_URL/api/detection_engine/rules/_import?overwrite=true" \
+  -u "$KIBANA_USER:$KIBANA_PASSWORD" \
+  -H 'kbn-xsrf: true' \
+  -H 'Content-Type: multipart/form-data' \
+  -F 'file=@detections/elastic_esql_rules.ndjson'
+```
+
+Adapt after import, before enabling:
+
+- Change `logs-ai-audit-*` in each rule's `FROM` clause only if you did not use the production template's index pattern.
+- In D6, replace `"azure.ai.openai"` with your approved provider list. Match the exact strings your application logs and keep the `IS NOT NULL` guard.
+- In D2, add patterns for the PII types your policy requires. See [Prompt logging and privacy](#prompt-logging-and-privacy).
+- In D5, tune the failure threshold, 11-minute search window, denied-error filter and 30-minute alert suppression from normal activity. If your subscription does not support alert suppression, remove the `alert_suppression` block and expect repeat alerts.
+- In D7, tune the 15-minute interval and 30-minute window for expected quiet periods.
+
+Keep the `METADATA _id, _index, _version` clause and the `KEEP` columns that return those fields on single-event rules. Elastic uses those metadata fields to deduplicate alerts across rule runs. D5 and D7 aggregate events and do not need them. Keep `LIMIT` on every query.
+
+Use rule exceptions for documented low-risk apps, agents, tools or public RAG sources instead of disabling a whole rule or editing its query. Exception lists and connector actions are not included in the NDJSON pack; create them for your environment after import.
 
 ### Step 5: Test the real pipeline
 
@@ -157,25 +174,25 @@ Use a staging tenant or a test user, not the repo's fake events, and trigger rea
 
 For each rule, confirm the query returns the controlled event and no unexpected rows. Tune exclusions (for example approved apps, public RAG sources or low-risk writes) before scheduling.
 
-### Step 6: Schedule detection rules
+### Step 6: Review schedules and enable detection rules
 
-In Kibana Security:
+The imported rules already have production-oriented defaults, but do not enable them until you have completed the staging tests in Step 5:
 
-1. Open **Detection rules (SIEM)**.
-2. Create one ES|QL rule per detection, using the full query from `elastic_esql_starters.md`.
-3. Start with a **5-minute interval** and **5 minutes of extra look-back**. For D7, use a longer window (for example 15-60 minutes) so normal quiet periods do not alert.
-4. Set the severity from the rule table in `elastic_esql_starters.md`.
-5. Run the rules and confirm they execute without errors.
-6. Repeat a controlled test from Step 5 and confirm an alert appears in Kibana. If you connected an external action such as Slack or email, confirm it is delivered.
+1. Open **Detection rules (SIEM)** and review the imported disabled rules D1-D7.
+2. Confirm the schedule and severity/risk for each rule. D1-D4 and D6 run every 5 minutes over `now-6m`; D5 runs every 5 minutes over `now-11m` with 30-minute suppression per agent; D7 runs every 15 minutes over `now-30m`. See the rule guide for the full metadata table.
+3. Run each rule in preview or against staging data and confirm it executes without errors and produces the expected result.
+4. Configure rule actions and notification routing for your environment if needed. Connectors and exception lists are not part of the rule pack.
+5. Enable the rules one at a time after their controlled test from Step 5 passes. Repeat a controlled test and confirm an alert appears in your owned queue. If you connected an external action such as Slack or email, confirm delivery.
+6. Record the rule IDs, enabled state, exceptions and test alert as evidence for the report.
 
-Near-real-time is expected: alerts appear on the rule schedule, not instantly. External alert actions may need a paid license.
+Near-real-time is expected: alerts appear on the rule schedule, not instantly. External alert actions and alert suppression may require a paid subscription. D7 has no document metadata to deduplicate alerts, so it will remind on each schedule while telemetry is absent.
 
 ### Step 7: Keep evidence for the audit report
 
 The report's **Required SIEM evidence** section maps each check to proof. Keep:
 
 - An example event for each action, showing the required fields.
-- A screenshot or export of each rule's query, schedule and enabled state.
+- A screenshot or export of each imported rule's query, schedule, exceptions and enabled state. Use **Detection rules (SIEM) → Export** or the detection rules API to export your tuned rules.
 - A test alert with timestamp, assignee and closure notes.
 - The field check output and any tuning notes.
 - For D6, contract or admin-setting evidence that each provider is opted out of training. Logs cannot prove this.
@@ -191,6 +208,8 @@ The report's **Required SIEM evidence** section maps each check to proof. Keep:
 | D2 is slow or errors | Large wildcard field or wide time range | Keep the rule window short; consider a dedicated redaction-status field |
 | Scheduled rule errors on a local cluster | HTTPS is disabled or encryption key is missing | Use Elastic Cloud or an HTTPS-enabled self-managed cluster |
 | D7 alerts every night | Traffic is naturally quiet | Use a longer window and a threshold or schedule that fits your traffic |
+| D5 alerts every run or suppression is rejected | Subscription does not support alert suppression, or the rule was imported without it | Remove `alert_suppression` during/after import and rely on threshold tuning, or upgrade the subscription |
+| Import rejects a rule | Older stack or missing required privileges | Check the Kibana/Elastic version, use an account with rule-management privileges, and inspect the API import error |
 
 ## Limits
 

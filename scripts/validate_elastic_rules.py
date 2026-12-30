@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Validate the starter ES|QL rules against a live Elasticsearch cluster.
+"""Validate the production ES|QL detection rules against a live Elasticsearch cluster.
 
 The script creates an isolated run-specific data stream, loads the same fake
-events used by the manual test setup, runs the field check and rules D1-D7 from
-detections/elastic_esql_starters.md, asserts the expected results, and removes
-its temporary resources unless --keep is given.
+events used by the manual test setup, validates the Kibana rule pack metadata,
+runs the field check and rules D1-D7 from detections/elastic_esql_rules.ndjson,
+asserts the expected results, and removes its temporary resources unless --keep
+is given.
 
 Credentials come from environment variables or an optional --env-file. Secrets
 are never printed.
@@ -21,16 +22,26 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-STARTERS = ROOT / "detections" / "elastic_esql_starters.md"
+RULES_FILE = ROOT / "detections" / "elastic_esql_rules.ndjson"
 FIXTURE = ROOT / "tests" / "fixtures" / "elastic_fake_events.jsonl"
 PIPELINE_TEMPLATE = ROOT / "contracts" / "elastic-ingest-pipeline-v1.json"
 INDEX_TEMPLATE = ROOT / "contracts" / "elastic-index-template-v1.json"
 
-DOC_INDEX_PATTERN = "logs-aiaudit.events-*"
+RULE_INDEX_PATTERN = "logs-ai-audit-*"
+LEGACY_INDEX_PATTERN = "logs-aiaudit.events-*"
 EMPTY_WINDOW_FILTER = '| WHERE @timestamp < "2000-01-01T00:00:00Z"'
+DURATION_RE = re.compile(r"^(\d+)([smhd])$")
+FROM_RE = re.compile(r"^now-(\d+[smhd])$")
+REQUIRED_METADATA = ("_id", "_index", "_version")
+VALID_SEVERITIES = ("low", "medium", "high", "critical")
+
+FIELD_CHECK_QUERY = """FROM logs-ai-audit-*
+| KEEP @timestamp, event.action, event.outcome, user.name, gen_ai.provider.name, gen_ai.agent.name, gen_ai.tool.name, llm_audit.prompt_logged, llm_audit.prompt_text, llm_audit.document_acl_checked, llm_audit.tool_access, llm_audit.approved
+| LIMIT 5"""
 
 EXPECTED = {
     "D1": {"count": 1, "fields": {"user.name": "test-user1"}},
@@ -125,31 +136,170 @@ def load_json(path):
         raise ValidationError(f"cannot load {path}: {exc}") from exc
 
 
+def duration_seconds(value):
+    match = DURATION_RE.fullmatch(str(value))
+    if not match:
+        return None
+    amount, unit = int(match.group(1)), match.group(2)
+    if amount <= 0:
+        return None
+    return amount * {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
+
+
+def from_duration_seconds(value):
+    match = FROM_RE.fullmatch(str(value))
+    if not match:
+        return None
+    return duration_seconds(match.group(1))
+
+
 def load_rules(path):
-    """Return the field-check query and the full D1-D7 queries from the docs."""
+    """Load and structurally validate the D1-D7 rules from a Kibana NDJSON pack."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError) as exc:
         raise ValidationError(f"cannot read {path}: {exc}") from exc
-    field_match = re.search(r"Check that your fields exist.*?```esql\n(.*?)\n```", text, re.S)
-    if not field_match:
-        raise ValidationError(f"cannot find the field check query in {path}")
-    field_query = field_match.group(1).strip()
 
     rules = {}
-    for match in re.finditer(r"^## (D[1-7]):.*?\n+```esql\n(.*?)\n```", text, re.M | re.S):
-        rules[match.group(1)] = match.group(2).strip()
-    missing = [rule for rule in [f"D{i}" for i in range(1, 8)] if rule not in rules]
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            rule = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValidationError(f"{path}:{number}: invalid JSON: {exc}") from exc
+        if not isinstance(rule, dict):
+            raise ValidationError(f"{path}:{number}: expected a JSON object")
+        tags = rule.get("tags")
+        checks = [tag for tag in tags if isinstance(tag, str) and re.fullmatch(r"D[1-7]", tag)] if isinstance(tags, list) else []
+        if len(checks) != 1:
+            raise ValidationError(f"{path}:{number}: rule needs exactly one D1-D7 check tag")
+        check = checks[0]
+        if check in rules:
+            raise ValidationError(f"{path}:{number}: duplicate rule tag {check}")
+        rules[check] = rule
+
+    missing = [f"D{i}" for i in range(1, 8) if f"D{i}" not in rules]
     if missing:
-        raise ValidationError(f"missing rule queries in {path}: {', '.join(missing)}")
-    for name, query in [("fields", field_query), *rules.items()]:
-        if DOC_INDEX_PATTERN not in query:
-            raise ValidationError(f"{name} query does not use {DOC_INDEX_PATTERN}")
-    return field_query, rules
+        raise ValidationError(f"missing rules in {path}: {', '.join(missing)}")
+    ordered = {f"D{i}": rules[f"D{i}"] for i in range(1, 8)}
+    validate_rule_pack(ordered)
+    return ordered
+
+
+def _as_list(value):
+    return value if isinstance(value, list) else []
+
+
+def _nonempty_string(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def validate_rule_pack(rules):
+    """Check that every rule is importable Elastic ES|QL metadata and dedup-safe."""
+    errors = []
+    seen_ids = {}
+    for check, rule in rules.items():
+        if not isinstance(rule, dict):
+            errors.append(f"{check}: rule is not a JSON object")
+            continue
+        if rule.get("type") != "esql":
+            errors.append(f"{check}: type must be esql")
+        if rule.get("language") != "esql":
+            errors.append(f"{check}: language must be esql")
+        if "index" in rule:
+            errors.append(f"{check}: ES|QL rules must not have a separate index field")
+        if check not in _as_list(rule.get("tags")):
+            errors.append(f"{check}: tags must include {check}")
+
+        rule_id = rule.get("rule_id")
+        try:
+            parsed_id = str(uuid.UUID(str(rule_id)))
+        except (ValueError, TypeError, AttributeError):
+            errors.append(f"{check}: rule_id must be a UUID")
+        else:
+            if parsed_id != rule_id:
+                errors.append(f"{check}: rule_id must use canonical lowercase UUID form")
+            if rule_id in seen_ids:
+                errors.append(f"{check}: duplicate rule_id also used by {seen_ids[rule_id]}")
+            seen_ids[rule_id] = check
+
+        for key in ("name", "description", "query", "setup", "note", "interval", "from", "to"):
+            if not _nonempty_string(rule.get(key)):
+                errors.append(f"{check}: {key} must be a non-empty string")
+        if rule.get("severity") not in VALID_SEVERITIES:
+            errors.append(f"{check}: invalid severity {rule.get('severity')!r}")
+        risk = rule.get("risk_score")
+        if not isinstance(risk, int) or isinstance(risk, bool) or not 0 <= risk <= 100:
+            errors.append(f"{check}: risk_score must be an integer between 0 and 100")
+        interval = duration_seconds(rule.get("interval", ""))
+        lookback = from_duration_seconds(rule.get("from", ""))
+        if interval is None:
+            errors.append(f"{check}: interval must be a duration such as 5m")
+        if lookback is None:
+            errors.append(f"{check}: from must be a relative time such as now-6m")
+        if interval is not None and lookback is not None and lookback <= interval:
+            errors.append(f"{check}: from must include additional look-back beyond interval")
+        if rule.get("to") != "now":
+            errors.append(f"{check}: to must be now")
+        if rule.get("enabled") is not False:
+            errors.append(f"{check}: enabled must be false so imports require explicit activation")
+        max_signals = rule.get("max_signals")
+        if not isinstance(max_signals, int) or isinstance(max_signals, bool) or max_signals < 1:
+            errors.append(f"{check}: max_signals must be a positive integer")
+        if not _as_list(rule.get("author")):
+            errors.append(f"{check}: author must be a non-empty list")
+        if not _as_list(rule.get("false_positives")) or not all(_nonempty_string(item) for item in _as_list(rule.get("false_positives"))):
+            errors.append(f"{check}: false_positives must be a non-empty list of strings")
+        if not _as_list(rule.get("references")) or not all(_nonempty_string(item) for item in _as_list(rule.get("references"))):
+            errors.append(f"{check}: references must be a non-empty list of strings")
+        required_fields = _as_list(rule.get("required_fields"))
+        if not required_fields:
+            errors.append(f"{check}: required_fields must be a non-empty list")
+        for item in required_fields:
+            if not isinstance(item, dict) or not _nonempty_string(item.get("name")) or not _nonempty_string(item.get("type")) or not isinstance(item.get("ecs"), bool):
+                errors.append(f"{check}: required_fields entries need name, type and boolean ecs")
+        for threat in _as_list(rule.get("threat")):
+            if not isinstance(threat, dict) or not _nonempty_string(threat.get("framework")) or not isinstance(threat.get("tactic"), dict) or not isinstance(threat.get("technique"), list):
+                errors.append(f"{check}: threat entries need framework, tactic and technique list")
+
+        suppression = rule.get("alert_suppression")
+        if suppression is not None:
+            if not isinstance(suppression, dict) or not _as_list(suppression.get("group_by")):
+                errors.append(f"{check}: alert_suppression needs a group_by list")
+            else:
+                duration = suppression.get("duration")
+                value = duration.get("value") if isinstance(duration, dict) else None
+                unit = duration.get("unit") if isinstance(duration, dict) else None
+                if not isinstance(value, int) or isinstance(value, bool) or value < 1 or duration_seconds(f"{value}{unit}") is None:
+                    errors.append(f"{check}: alert_suppression duration must have a positive value and s/m/h/d unit")
+                if suppression.get("missing_fields_strategy") not in ("suppress", "use_field"):
+                    errors.append(f"{check}: alert_suppression missing_fields_strategy must be suppress or use_field")
+
+        query = rule.get("query")
+        if isinstance(query, str):
+            if not re.search(rf"^FROM {re.escape(RULE_INDEX_PATTERN)}(?:\s|$)", query, re.M):
+                errors.append(f"{check}: query must read from {RULE_INDEX_PATTERN}")
+            if LEGACY_INDEX_PATTERN in query:
+                errors.append(f"{check}: query still references the lab pattern {LEGACY_INDEX_PATTERN}")
+            if "| LIMIT " not in query:
+                errors.append(f"{check}: query must bound results with LIMIT")
+            if "| STATS " not in query:
+                if not re.search(r"^FROM .* METADATA .*\b_id\b.*\b_index\b.*\b_version\b", query, re.M):
+                    errors.append(f"{check}: non-aggregating query must request METADATA _id, _index, _version")
+                keep_line = next((line for line in query.splitlines() if line.startswith("| KEEP ")), "")
+                for metadata in REQUIRED_METADATA:
+                    if metadata not in keep_line:
+                        errors.append(f"{check}: KEEP must return {metadata} for alert deduplication")
+    if errors:
+        raise ValidationError("invalid rule pack: " + "; ".join(errors))
 
 
 def adapt_query(query, index_pattern):
-    return query.replace(DOC_INDEX_PATTERN, index_pattern)
+    adapted = query.replace(RULE_INDEX_PATTERN, index_pattern)
+    if RULE_INDEX_PATTERN in adapted:
+        raise ValidationError(f"query still uses {RULE_INDEX_PATTERN}")
+    return adapted
 
 
 def build_empty_window_query(query):
@@ -271,7 +421,7 @@ def wait_for_cluster(client, timeout):
 
 
 def run_validation(client, timeout=120, keep=False):
-    field_query, rules = load_rules(STARTERS)
+    rules = load_rules(RULES_FILE)
     events = load_fixture(FIXTURE)
     version = wait_for_cluster(client, timeout)
 
@@ -311,15 +461,15 @@ def run_validation(client, timeout=120, keep=False):
         if loaded != len(events):
             raise ValidationError(f"bulk load wrote {loaded} event(s), expected {len(events)}")
 
-        field_rows = client.query(adapt_query(field_query, index_pattern))
+        field_rows = client.query(adapt_query(FIELD_CHECK_QUERY, index_pattern))
         add("FIELDS", len(field_rows) > 0, f"{len(field_rows)} sample row(s) returned")
 
         for rule in [f"D{i}" for i in range(1, 8)]:
-            rows = client.query(adapt_query(rules[rule], index_pattern))
+            rows = client.query(adapt_query(rules[rule]["query"], index_pattern))
             passed, detail = check_expected(rule, rows)
             add(rule, passed, detail)
 
-        rows = client.query(build_empty_window_query(adapt_query(rules["D7"], index_pattern)))
+        rows = client.query(build_empty_window_query(adapt_query(rules["D7"]["query"], index_pattern)))
         passed, detail = check_expected("D7-empty", rows)
         add("D7-empty", passed, detail)
     finally:
@@ -334,6 +484,7 @@ def run_validation(client, timeout=120, keep=False):
         "elastic_version": version,
         "checked_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "fixture_events": len(events),
+        "rules_validated": len(rules),
         "checks": results,
     }
 
@@ -342,6 +493,7 @@ def render_summary(report):
     passed = sum(1 for item in report["checks"] if item["passed"])
     lines = [
         f"Elasticsearch {report['elastic_version']} - {report['fixture_events']} fake events loaded",
+        f"Production rule pack: {report['rules_validated']} rules structurally validated",
         f"{passed}/{len(report['checks'])} checks passed",
     ]
     for item in report["checks"]:
