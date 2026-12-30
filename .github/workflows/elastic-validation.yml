@@ -1,0 +1,41 @@
+name: elastic-rule-validation
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      elasticsearch:
+        image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+        env:
+          discovery.type: single-node
+          xpack.security.enabled: "false"
+          ES_JAVA_OPTS: -Xms1g -Xmx1g
+        ports:
+          - 9200:9200
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: Wait for Elasticsearch
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 5 "http://localhost:9200/_cluster/health?wait_for_status=yellow" >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Elasticsearch did not become ready" >&2
+          exit 1
+      - name: Validate D1-D7 against Elasticsearch 9.6.0
+        run: python scripts/validate_elastic_rules.py --url http://localhost:9200 --timeout 60

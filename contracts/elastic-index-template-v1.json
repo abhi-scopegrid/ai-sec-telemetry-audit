@@ -1,0 +1,40 @@
+{
+  "index_patterns": ["logs-ai-audit-*"],
+  "data_stream": {},
+  "priority": 500,
+  "template": {
+    "settings": {
+      "index.default_pipeline": "ai-audit-time"
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "event": {
+          "properties": {
+            "action": { "type": "keyword" },
+            "outcome": { "type": "keyword" }
+          }
+        },
+        "user": { "properties": { "name": { "type": "keyword" } } },
+        "gen_ai": {
+          "properties": {
+            "provider": { "properties": { "name": { "type": "keyword" } } },
+            "request": { "properties": { "model": { "type": "keyword" } } },
+            "agent": { "properties": { "name": { "type": "keyword" } } },
+            "tool": { "properties": { "name": { "type": "keyword" } } }
+          }
+        },
+        "llm_audit": {
+          "properties": {
+            "prompt_logged": { "type": "boolean" },
+            "prompt_text": { "type": "wildcard" },
+            "document_acl_checked": { "type": "boolean" },
+            "tool_access": { "type": "keyword" },
+            "approved": { "type": "boolean" }
+          }
+        }
+      }
+    }
+  }
+}

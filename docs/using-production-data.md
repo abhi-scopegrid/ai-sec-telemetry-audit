@@ -34,75 +34,32 @@ Use `unknown` for anything you cannot confirm. Unknown answers earn no credit an
 
 The rules query `logs-aiaudit.events-*`. Use your own name, for example `logs-ai-audit-*`, and replace the index pattern in every query.
 
-Do not reuse the lab template `aiaudit-test` as-is. Create a template for your index pattern. In Kibana, open **Dev Tools** and run:
+Do not reuse the lab template `aiaudit-test` as-is. The production event contract and Elastic assets are versioned in [docs/event-contract.md](event-contract.md):
 
-```json
+- [contracts/ai-audit-events-v1.schema.json](../contracts/ai-audit-events-v1.schema.json) - JSON Schema for events
+- [contracts/elastic-ingest-pipeline-v1.json](../contracts/elastic-ingest-pipeline-v1.json) - ingest pipeline `ai-audit-time`
+- [contracts/elastic-index-template-v1.json](../contracts/elastic-index-template-v1.json) - data stream template `ai-audit-prod` for `logs-ai-audit-*`
+
+In Kibana, open **Dev Tools** and run the two requests. Paste each file's contents under the matching request line (or load the files with `curl` against your cluster):
+
+```text
 PUT _ingest/pipeline/ai-audit-time
-{
-  "processors": [
-    {
-      "set": {
-        "field": "@timestamp",
-        "value": "{{{_ingest.timestamp}}}",
-        "override": false
-      }
-    }
-  ]
-}
+<contents of contracts/elastic-ingest-pipeline-v1.json>
 
 PUT _index_template/ai-audit-prod
-{
-  "index_patterns": ["logs-ai-audit-*"],
-  "data_stream": {},
-  "priority": 500,
-  "template": {
-    "settings": {
-      "index.default_pipeline": "ai-audit-time"
-    },
-    "mappings": {
-      "dynamic": false,
-      "properties": {
-        "@timestamp": { "type": "date" },
-        "event": {
-          "properties": {
-            "action": { "type": "keyword" },
-            "outcome": { "type": "keyword" }
-          }
-        },
-        "user": { "properties": { "name": { "type": "keyword" } } },
-        "gen_ai": {
-          "properties": {
-            "provider": { "properties": { "name": { "type": "keyword" } } },
-            "request": { "properties": { "model": { "type": "keyword" } } },
-            "agent": { "properties": { "name": { "type": "keyword" } } },
-            "tool": { "properties": { "name": { "type": "keyword" } } }
-          }
-        },
-        "llm_audit": {
-          "properties": {
-            "prompt_logged": { "type": "boolean" },
-            "prompt_text": { "type": "wildcard" },
-            "document_acl_checked": { "type": "boolean" },
-            "tool_access": { "type": "keyword" },
-            "approved": { "type": "boolean" }
-          }
-        }
-      }
-    }
-  }
-}
+<contents of contracts/elastic-index-template-v1.json>
 ```
 
 Notes:
 
 - The pipeline adds the current ingest time only when an event has no `@timestamp`. Sending the real event time is better, because ingest delay will not distort rule windows.
-- `dynamic: false` indexes only the fields above and silently drops anything else. Add every field you need to the mapping, or set `dynamic` to `true` if you accept the mapping-growth risk.
+- `dynamic: false` indexes only the fields in the template and silently drops anything else. Add every field you need to the mapping, or set `dynamic` to `true` if you accept the mapping-growth risk.
 - `event.*`, `user.*` and `gen_ai.*` are Elastic Common Schema fields; ECS marks `gen_ai.*` as beta. `llm_audit.*` and the `event.action` values are this project's conventions. If your logs already use different names, change both the mapping and the rules to match.
 - If your cluster already has an ECS-compatible template for `logs-*`, check that it does not conflict with this one (for example, `gen_ai.*` may already be defined).
 
 ### Step 2: Emit events from your application
 
-An event type is only useful if the fields the rules need are populated. Missing fields are skipped by comparisons such as `== false`, so an incomplete event stays silent.
+An event type is only useful if the fields the rules need are populated. Missing fields are skipped by comparisons such as `== false`, so an incomplete event stays silent. The full field definitions, conditional requirements, privacy notes and versioning policy are in the [AI audit event contract v1](event-contract.md), with examples in [contracts/examples](../contracts/examples).
 
 | Event (`event.action`) | Required fields | Used by |
 | --- | --- | --- |
@@ -162,6 +119,13 @@ Then run the field check with your index pattern:
 FROM logs-ai-audit-*
 | KEEP @timestamp, event.action, event.outcome, user.name, gen_ai.provider.name, gen_ai.agent.name, gen_ai.tool.name, llm_audit.prompt_logged, llm_audit.prompt_text, llm_audit.document_acl_checked, llm_audit.tool_access, llm_audit.approved
 | LIMIT 5
+```
+
+Validate your event payloads locally against the schema before or alongside ingestion:
+
+```
+pip install -r requirements-dev.txt
+python scripts/validate_events.py path/to/your-events.jsonl
 ```
 
 Check:

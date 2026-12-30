@@ -7,6 +7,12 @@ license) using the fake events in section 4c, and D1-D7 matched the
 expected results. See the validation log in elastic_esql_starters.md.
 Section 7 (scheduled alert rule) has NOT been tested yet.
 
+Automated check: python scripts/validate_elastic_rules.py runs the field
+check and D1-D7 against a live Elasticsearch cluster using the same 12
+fake events, sets up an isolated temporary data stream and cleans up.
+On Elastic 9.6.0 it passed 9/9 checks on 2026-12-30. It also runs in
+GitHub Actions against Elasticsearch 9.6.0.
+
 audit.py does not need Elastic. This is only for testing the rules.
 You need Elasticsearch, Kibana, one test data stream and fake events.
 You do not need Logstash, Fleet, Elastic Agent or a real LLM app.

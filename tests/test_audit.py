@@ -179,6 +179,18 @@ class ReportTests(AuditTestCase):
         report = audit.render_report(stack, *audit.assess(stack))
         self.assertEqual(report, (ROOT / "examples" / "SAMPLE_REPORT.md").read_text(encoding="utf-8"))
 
+    def test_report_positioning_and_references(self):
+        stack = audit.load_stack(EXAMPLE)
+        report = audit.render_report(stack, *audit.assess(stack))
+        self.assertTrue(report.startswith("# AI Security Telemetry Readiness Report\n"))
+        self.assertIn("not proof of compliance", report)
+        self.assertIn("docs/methodology.md", report)
+        self.assertIn("LLM02:2026", report)
+        self.assertIn("LLM03:2026", report)
+        self.assertIn("LLM09:2026", report)
+        self.assertNotIn(":2025", report)
+        self.assertNotIn("Compliance & SIEM Gap Report", report)
+
 
 class CommandLineTests(AuditTestCase):
     def run_cli(self, *args):

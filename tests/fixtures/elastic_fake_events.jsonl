@@ -1,0 +1,12 @@
+{"event":{"action":"llm_request","outcome":"success"},"user":{"name":"test-user1"},"gen_ai":{"provider":{"name":"azure.ai.openai"},"request":{"model":"test-model"}},"llm_audit":{"prompt_logged":true,"prompt_text":"Summarise the report for [REDACTED]"}}
+{"event":{"action":"llm_request","outcome":"success"},"user":{"name":"test-user1"},"gen_ai":{"provider":{"name":"azure.ai.openai"},"request":{"model":"test-model"}},"llm_audit":{"prompt_logged":false}}
+{"event":{"action":"llm_request","outcome":"success"},"user":{"name":"test-user2"},"gen_ai":{"provider":{"name":"azure.ai.openai"},"request":{"model":"test-model"}},"llm_audit":{"prompt_logged":true,"prompt_text":"Check the account for SSN 000-12-3456"}}
+{"event":{"action":"llm_request","outcome":"success"},"user":{"name":"test-user2"},"gen_ai":{"provider":{"name":"unapproved-provider"},"request":{"model":"test-model"}},"llm_audit":{"prompt_logged":true,"prompt_text":"Write a short greeting"}}
+{"event":{"action":"rag_retrieval","outcome":"success"},"user":{"name":"test-user1"},"llm_audit":{"document_acl_checked":true}}
+{"event":{"action":"rag_retrieval","outcome":"success"},"user":{"name":"test-user3"},"llm_audit":{"document_acl_checked":false}}
+{"event":{"action":"tool_call","outcome":"success"},"gen_ai":{"agent":{"name":"finance-agent"},"tool":{"name":"read_invoice"}},"llm_audit":{"tool_access":"read","approved":false}}
+{"event":{"action":"tool_call","outcome":"success"},"gen_ai":{"agent":{"name":"finance-agent"},"tool":{"name":"update_invoice"}},"llm_audit":{"tool_access":"write","approved":true}}
+{"event":{"action":"tool_call","outcome":"success"},"gen_ai":{"agent":{"name":"finance-agent"},"tool":{"name":"delete_invoice"}},"llm_audit":{"tool_access":"write","approved":false}}
+{"event":{"action":"tool_call","outcome":"failure"},"gen_ai":{"agent":{"name":"helpdesk-agent"},"tool":{"name":"read_hr_file"}},"llm_audit":{"tool_access":"read","approved":false}}
+{"event":{"action":"tool_call","outcome":"failure"},"gen_ai":{"agent":{"name":"helpdesk-agent"},"tool":{"name":"read_payroll"}},"llm_audit":{"tool_access":"read","approved":false}}
+{"event":{"action":"tool_call","outcome":"failure"},"gen_ai":{"agent":{"name":"helpdesk-agent"},"tool":{"name":"read_secrets"}},"llm_audit":{"tool_access":"read","approved":false}}

@@ -1,0 +1,22 @@
+{
+  "@timestamp": "2026-12-30T10:15:00Z",
+  "event": {
+    "action": "llm_request",
+    "outcome": "success"
+  },
+  "user": {
+    "name": "jane.doe"
+  },
+  "gen_ai": {
+    "provider": {
+      "name": "azure.ai.openai"
+    },
+    "request": {
+      "model": "gpt-4o"
+    }
+  },
+  "llm_audit": {
+    "prompt_logged": true,
+    "prompt_text": "Summarise the support ticket [REDACTED]"
+  }
+}

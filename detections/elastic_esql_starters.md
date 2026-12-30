@@ -1,8 +1,8 @@
 # Starter ES|QL detections
 
-> **Status: validated as manual ES|QL queries on Elastic 9.6.0 with fake data (see Validation log).** Test and tune these before relying on them. Scheduled detection-rule alerting has not been tested yet.
+> **Status: validated as full ES|QL queries on Elastic 9.6.0 with fake data, both manually and by `scripts/validate_elastic_rules.py` (see Validation log).** Test and tune these before relying on them. Scheduled detection-rule alerting has not been tested yet.
 
-Each rule supports a check in the audit report. To try them with fake data, use the [test setup](elastic_test_setup.txt). To run them on your own telemetry, see the [production data guide](../docs/using-production-data.md).
+Each rule supports a check in the audit report. To try them with fake data, use the [test setup](elastic_test_setup.txt). The event fields are defined in the [AI audit event contract v1](../docs/event-contract.md). To run them on your own telemetry, see the [production data guide](../docs/using-production-data.md).
 
 ## Before you start
 
@@ -131,3 +131,5 @@ Update this after testing. Passing on fake data shows the logic works, not how n
 | D5 | 9.6.0 | 2026-12-30 | Pass | 1 row: `helpdesk-agent`, denied = 3, tools = 3; shortened and full query matched |
 | D6 | 9.6.0 | 2026-12-30 | Pass | 1 row: `unapproved-provider`; shortened and full query matched |
 | D7 | 9.6.0 | 2026-12-30 | Pass | 0 rows for last hour; 1 row (`events = 0`) for a day last year |
+
+Automated validation: `python scripts/validate_elastic_rules.py` on Elastic 9.6.0, 2026-12-30, passed 9/9 checks (field check and D1-D7, including an empty-window D7 check). It loads the 12 fake events into an isolated temporary data stream and removes it afterwards. The same check runs in GitHub Actions. Scheduled detection-rule alerting is still untested; the local `start-local` lab has HTTPS disabled, so use an HTTPS-enabled cluster for section 7 of the test setup.

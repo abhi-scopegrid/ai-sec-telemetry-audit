@@ -2,7 +2,9 @@
 
 Find out whether your SOC could see and respond to misuse of your company's AI apps.
 
-Describe your AI stack in one YAML file. The tool scores six security controls and writes a Markdown report with your gaps, the SIEM evidence to collect, and what to fix first. It runs locally and makes no network calls.
+Describe your AI stack in one YAML file. The tool scores six security controls and writes an AI security telemetry readiness report with your gaps, the SIEM evidence to collect, and what to fix first. It runs locally and makes no network calls.
+
+It is a self-reported readiness gap assessment, not a compliance audit or legal advice. See the [methodology](docs/methodology.md) for scoring rules, scope and framework sources.
 
 **See an example:** [input](examples/acme_rag_stack.yaml) → [report](examples/SAMPLE_REPORT.md)
 
@@ -60,7 +62,7 @@ The tests run on Windows, macOS and Linux in GitHub Actions.
 | ALT | Active SIEM alerting | 15 |
 | TRN | Provider training opt-out | 10 |
 
-Findings are mapped to related items in the OWASP LLM Top 10 (2025), NIST AI RMF, ISO/IEC 42001 and the EU AI Act.
+Findings are mapped to related items in the OWASP GenAI LLM Top 10 (2026), NIST AI RMF 1.0, ISO/IEC 42001:2023 and the EU AI Act. References were checked on 2026-12-30; see [Framework references](docs/methodology.md#framework-references).
 
 ## How scoring works
 
@@ -71,7 +73,7 @@ Findings are mapped to related items in the OWASP LLM Top 10 (2025), NIST AI RMF
 - Risk posture is Low (85+), Moderate (65-84), High (40-64) or Critical (below 40).
 - Critical gaps, such as an agent that can change data without approval, keep the posture at High or worse.
 
-The weights, thresholds and 90-day log retention baseline are this project's judgment, not an industry standard. They are easy to change in `audit.py`.
+The weights, thresholds and 90-day log retention baseline are this project's judgment, not an industry standard. They are easy to change in `audit.py`. The full rules, check criteria, limitations and calibration notes are in [docs/methodology.md](docs/methodology.md).
 
 ## Use in CI
 
@@ -89,7 +91,9 @@ python audit.py ai_stack.yaml -o report.md --fail-under 70
 
 ## Detection rules
 
-[Starter ES|QL rules](detections/elastic_esql_starters.md) cover the main findings. They have been validated as manual ES|QL queries on Elastic 9.6.0 using fake data; scheduled detection-rule alerting has not been tested yet. The [test setup](detections/elastic_test_setup.txt) has fake events and expected results for trying them.
+[Starter ES|QL rules](detections/elastic_esql_starters.md) cover the main findings. They are validated as full ES|QL queries on Elastic 9.6.0 using fake data. Validation is automated by `scripts/validate_elastic_rules.py`, which creates an isolated temporary data stream, loads the fake events, checks every rule's result and removes the temporary resources. The same check runs in GitHub Actions against Elasticsearch 9.6.0. Scheduled detection-rule alerting has not been tested yet. The [test setup](detections/elastic_test_setup.txt) has fake events and expected results for trying them manually.
+
+The [AI audit event contract v1](docs/event-contract.md) defines the JSON events, field requirements and versioning policy, with a JSON Schema in `contracts/ai-audit-events-v1.schema.json` and example payloads in `contracts/examples/`. Validate event files with `python scripts/validate_events.py path/to/events.jsonl`.
 
 To use the rules on your own telemetry, follow the [Using your own production data](docs/using-production-data.md) guide. It covers field mappings, emitting events from your app, adapting and testing each rule, scheduling alerts, and keeping evidence for the report.
 
@@ -102,8 +106,17 @@ To use the rules on your own telemetry, follow the [Using your own production da
 ## Development
 
 ```
+pip install -r requirements-dev.txt
 python -m unittest discover -s tests
 ```
+
+To validate the detection rules against a running Elasticsearch cluster (for example the lab in [elastic_test_setup.txt](detections/elastic_test_setup.txt)):
+
+```
+python scripts/validate_elastic_rules.py --env-file /path/to/elastic-start-local/.env
+```
+
+Use `--help` for URL, credential, timeout and output options. The script never prints secrets and deletes its temporary data stream, template and pipeline unless `--keep` is passed.
 
 If you change the report, regenerate the sample:
 

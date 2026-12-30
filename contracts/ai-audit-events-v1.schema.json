@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/abhi-scopegrid/ai-sec-telemetry-audit/main/contracts/ai-audit-events-v1.schema.json",
+  "title": "AI audit event contract v1",
+  "description": "Structured AI audit events consumed by the D1-D7 ES|QL starter rules. Version 1 covers llm_request, rag_retrieval and tool_call events.",
+  "type": "object",
+  "required": ["@timestamp", "event"],
+  "properties": {
+    "@timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Time the event occurred, as an RFC 3339 date-time with a timezone."
+    },
+    "event": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["llm_request", "rag_retrieval", "tool_call"],
+          "description": "Event type."
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["success", "failure"],
+          "description": "Result of the operation. Required for llm_request and tool_call events."
+        }
+      },
+      "additionalProperties": true
+    },
+    "user": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Authenticated user or service identity."
+        }
+      },
+      "additionalProperties": true
+    },
+    "gen_ai": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Model provider identifier, matched against the approved provider list."
+            }
+          },
+          "additionalProperties": true
+        },
+        "request": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Requested model identifier."
+            }
+          },
+          "additionalProperties": true
+        },
+        "agent": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Agent that invoked the tool."
+            }
+          },
+          "additionalProperties": true
+        },
+        "tool": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Tool or function invoked by the agent."
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "llm_audit": {
+      "type": "object",
+      "description": "Custom fields defined by this project. They are not part of ECS.",
+      "properties": {
+        "prompt_logged": {
+          "type": "boolean",
+          "description": "Whether prompt content was captured in the event."
+        },
+        "prompt_text": {
+          "type": "string",
+          "description": "Prompt content or an approved sanitized representation. Contains sensitive data if policy allows raw prompts."
+        },
+        "document_acl_checked": {
+          "type": "boolean",
+          "description": "Whether the user's document permissions were checked before retrieval."
+        },
+        "tool_access": {
+          "type": "string",
+          "enum": ["read", "write"],
+          "description": "Whether the tool can change data."
+        },
+        "approved": {
+          "type": "boolean",
+          "description": "Whether human approval was recorded before the tool call."
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true,
+  "allOf": [
+    {
+      "if": {
+        "required": ["event"],
+        "properties": {
+          "event": {
+            "required": ["action"],
+            "properties": { "action": { "const": "llm_request" } }
+          }
+        }
+      },
+      "then": {
+        "required": ["event", "user", "gen_ai", "llm_audit"],
+        "properties": {
+          "event": { "required": ["action", "outcome"] },
+          "user": { "required": ["name"] },
+          "gen_ai": {
+            "required": ["provider", "request"],
+            "properties": {
+              "provider": { "required": ["name"] },
+              "request": { "required": ["model"] }
+            }
+          },
+          "llm_audit": {
+            "required": ["prompt_logged"],
+            "if": {
+              "required": ["prompt_logged"],
+              "properties": { "prompt_logged": { "const": true } }
+            },
+            "then": { "required": ["prompt_text"] }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["event"],
+        "properties": {
+          "event": {
+            "required": ["action"],
+            "properties": { "action": { "const": "rag_retrieval" } }
+          }
+        }
+      },
+      "then": {
+        "required": ["event", "user", "llm_audit"],
+        "properties": {
+          "event": { "required": ["action"] },
+          "user": { "required": ["name"] },
+          "llm_audit": { "required": ["document_acl_checked"] }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["event"],
+        "properties": {
+          "event": {
+            "required": ["action"],
+            "properties": { "action": { "const": "tool_call" } }
+          }
+        }
+      },
+      "then": {
+        "required": ["event", "gen_ai", "llm_audit"],
+        "properties": {
+          "event": { "required": ["action", "outcome"] },
+          "gen_ai": {
+            "required": ["agent", "tool"],
+            "properties": {
+              "agent": { "required": ["name"] },
+              "tool": { "required": ["name"] }
+            }
+          },
+          "llm_audit": { "required": ["tool_access", "approved"] }
+        }
+      }
+    }
+  ]
+}

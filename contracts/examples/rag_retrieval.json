@@ -1,0 +1,18 @@
+{
+  "@timestamp": "2026-12-30T10:15:02Z",
+  "event": {
+    "action": "rag_retrieval",
+    "outcome": "success"
+  },
+  "user": {
+    "name": "jane.doe"
+  },
+  "gen_ai": {
+    "request": {
+      "model": "text-embedding-3-large"
+    }
+  },
+  "llm_audit": {
+    "document_acl_checked": true
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "@timestamp": "2026-12-30T10:15:05Z",
+  "event": {
+    "action": "tool_call",
+    "outcome": "success"
+  },
+  "user": {
+    "name": "jane.doe"
+  },
+  "gen_ai": {
+    "agent": {
+      "name": "support-agent"
+    },
+    "tool": {
+      "name": "update_ticket"
+    }
+  },
+  "llm_audit": {
+    "tool_access": "write",
+    "approved": true
+  }
+}
