@@ -2,7 +2,7 @@
 
 > **Status: validated as manual ES|QL queries on Elastic 9.6.0 with fake data (see Validation log).** Test and tune these before relying on them. Scheduled detection-rule alerting has not been tested yet.
 
-Each rule supports a check in the audit report. To try them with fake data, use the [test setup](elastic_test_setup.txt).
+Each rule supports a check in the audit report. To try them with fake data, use the [test setup](elastic_test_setup.txt). To run them on your own telemetry, see the [production data guide](../docs/using-production-data.md).
 
 ## Before you start
 

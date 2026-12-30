@@ -91,6 +91,8 @@ python audit.py ai_stack.yaml -o report.md --fail-under 70
 
 [Starter ES|QL rules](detections/elastic_esql_starters.md) cover the main findings. They have been validated as manual ES|QL queries on Elastic 9.6.0 using fake data; scheduled detection-rule alerting has not been tested yet. The [test setup](detections/elastic_test_setup.txt) has fake events and expected results for trying them.
 
+To use the rules on your own telemetry, follow the [Using your own production data](docs/using-production-data.md) guide. It covers field mappings, emitting events from your app, adapting and testing each rule, scheduling alerts, and keeping evidence for the report.
+
 ## Limits
 
 - The score is based on what you report. The tool does not connect to your systems or verify any control.
