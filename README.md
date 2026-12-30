@@ -6,6 +6,18 @@ Describe your AI stack in one YAML file. The tool scores six security controls a
 
 **See an example:** [input](examples/acme_rag_stack.yaml) → [report](examples/SAMPLE_REPORT.md)
 
+## Screenshots
+
+Running the CLI on Windows and previewing the generated report:
+
+![CLI output and report preview](docs/screenshots/cli-demo.png)
+
+Testing the starter rules against fake events in Kibana Discover (Last 7 days):
+
+| Event counts by action | D4: agent write action without approval |
+| --- | --- |
+| ![Discover showing event counts by action](docs/screenshots/kibana-esql-counts.jpeg) | ![Discover showing a write tool call without approval](docs/screenshots/kibana-esql-d4.jpeg) |
+
 ## Quickstart
 
 Works on Windows, macOS and Linux with Python 3.10 or later.
@@ -77,7 +89,7 @@ python audit.py ai_stack.yaml -o report.md --fail-under 70
 
 ## Detection rules
 
-[Starter ES|QL rules](detections/elastic_esql_starters.md) cover the main findings. They have not yet been validated on a live cluster. The [test setup](detections/elastic_test_setup.txt) has fake events and expected results for trying them.
+[Starter ES|QL rules](detections/elastic_esql_starters.md) cover the main findings. They have been validated as manual ES|QL queries on Elastic 9.6.0 using fake data; scheduled detection-rule alerting has not been tested yet. The [test setup](detections/elastic_test_setup.txt) has fake events and expected results for trying them.
 
 ## Limits
 
